@@ -89,3 +89,14 @@ the next step is tuning it against a real hotplate and making it behave well.
 
 and i have another insane idea, instead of just setting the temperature to a constant, i let the user input functions of temperature (elementary functions + trig & exponential for now), so the machine will try to match the function's output temperature at each input of time. 
 \[and HENCE the name thermosynth\]
+
+
+
+
+
+---
+I was testing the PID with an LED, and it certainly seemed to work; the integral continuously rising for there is no heater to increase the temperature, and the proportional term being constant. Both change, when I hold the thermocouple in my hand, akin to a small heater. 
+
+---
+Also the graph somewhat resembled logarithmic growth, hinting at Newton's heating laws. 
+<img width="1112" height="388" alt="image" src="https://github.com/user-attachments/assets/717e5158-02bd-4d5a-9270-eb94423099a6" />
