@@ -13,7 +13,7 @@ const int HEATER_PIN = 2; // GPIO 2 (SSR)
 
 
 bool heaterOn = false;
-float currentTemp = 0.0;
+float current = 0.0;
 unsigned long lastSample = 0;
 
 
@@ -21,22 +21,39 @@ const float MAX_TEMP_LIMIT = 300.0;
 const float MIN_TEMP_LIMIT = 20.0;
 
 
-unsigned long currentTime = millis();
+unsigned long currentTime = 0;
 unsigned long previousTime = 0; 
 const long timeoutTime = 2000;
 
 
-int thermoDO = 12;
-int thermoCS = 15;
-int thermoCLK = 14;
+const int thermoDO = 12;
+const int thermoCS = 15;
+const int thermoCLK = 14;
 MAX6675 thermocouple(thermoCLK, thermoCS, thermoDO);
 
 
-float targetTemp = 220.0;
-float pidOutput = 42.7;
-float Kp = 3.2;
+float target = 0;
+float output = 0;
+float Kp = 3.2; 
 float Ki = 0.14;
 float Kd = 15.6;
+const float dt = 0.5; // PID timestep in seconds
+float integral = 0;
+float lastError = 0;
+float computePID(float error){
+	integral += error * dt;
+	float derivative = (error - lastError)/dt;
+	float P = error * Kp;
+	float I = integral * Ki;
+	float D = derivative * Kd;
+	lastError = error;
+	return constrain(P + I + D, 0, 100); // limit to 0-100 % of output
+}
+
+
+const unsigned long window = 2000; // 2s for sliding window for SSR [time proportions]
+unsigned long lastWindow = 0;
+
 
 void setup() {
   Serial.begin(9600);
@@ -60,23 +77,51 @@ void setup() {
   Serial.print("IP address: ");
   Serial.println(WiFi.localIP());
   server.begin();
+  lastWindow = millis();
 }
 
 void loop() {
   // WARNING: do NOT use ANY delay() in loop()
-
-  if (millis() - lastSample >= 250) {
+-----------------------------------------------------------------------------------------------------------------------------
+  if (millis() - lastSample >= 500) {
     lastSample = millis();
-    currentTemp = thermocouple.readCelsius();
-
-
-    if (isnan(currentTemp) || currentTemp >= MAX_TEMP_LIMIT) {
+    current = thermocouple.readCelsius();
+    if (isnan(current) || current >= MAX_TEMP_LIMIT) {
       heaterOn = false;
+      output = 0;
+      integral = 0;
+      lastError = 0;
       digitalWrite(HEATER_PIN, LOW); // deadman
       Serial.println("SAFETY CUTOFF: Sensor Fault or Over-temperature!");
+      return;
     }
+	float error = target - current;
+	if(error > 40){
+		output = 100;
+		integral = 0;
+		lastError = error;
+	} else if(error < -40){
+		output = 0;
+		integral = 0;
+		lastError = error;
+	}else{
+		output = computePID(error);
+	}
   }
+--------------------------------------------------------------------------------------------------------------------------------------------------
+unsigned long elapsed = millis() - lastWindow;
+if (elapsed >= window){
+	lastWindow = millis();
+	elapsed = 0;
+}
 
+if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a window
+		digitalWrite(HEATER_PIN, HIGH);
+		heaterOn = true;
+}else{
+		digitalWrite(HEATER_PIN, LOW);
+		heaterOn = false;
+}
 ------------------------------------------------------------------------------------------------------------------------------------------------------
   WiFiClient client = server.available();   
 
@@ -99,10 +144,10 @@ void loop() {
               client.println("Content-type: application/json");
               client.println("Connection: close\n");
               
-              client.print("{\"temp\":"); client.print(currentTemp, 1);
-              client.print(",\"target\":"); client.print(targetTemp, 1);
+              client.print("{\"temp\":"); client.print(current, 1);
+              client.print(",\"target\":"); client.print(target, 1);
               client.print(",\"heater\":"); client.print(heaterOn ? "true" : "false");
-              client.print(",\"output\":"); client.print(pidOutput, 1);
+              client.print(",\"output\":"); client.print(output, 1);
               client.print(",\"kp\":"); client.print(Kp, 2);
               client.print(",\"ki\":"); client.print(Ki, 2);
               client.print(",\"kd\":"); client.print(Kd, 2);
@@ -113,23 +158,11 @@ void loop() {
             }
             
           // API 
-            if (header.indexOf("GET /heater/on") >= 0) {
-              heaterOn = true;
-              digitalWrite(HEATER_PIN, HIGH);
-              client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
-              break;
-            } 
-            else if (header.indexOf("GET /heater/off") >= 0) {
-              heaterOn = false;
-              digitalWrite(HEATER_PIN, LOW);
-              client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
-              break;
-            }
-            else if (header.indexOf("GET /set_target?t=") >= 0) {
+            if (header.indexOf("GET /set_target?t=") >= 0) {
               int start = header.indexOf("t=") + 2;
               int end = header.indexOf(" ", start);
               float rawTarget = header.substring(start, end).toFloat();
-              targetTemp = constrain(rawTarget, MIN_TEMP_LIMIT, MAX_TEMP_LIMIT);
+              target = constrain(rawTarget, MIN_TEMP_LIMIT, MAX_TEMP_LIMIT);
               client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
               break;
             }
