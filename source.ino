@@ -34,9 +34,9 @@ MAX6675 thermocouple(thermoCLK, thermoCS, thermoDO);
 
 float target = 0;
 float output = 0;
-float Kp = 3.2; 
-float Ki = 0.14;
-float Kd = 15.6;
+float Kp = 0.2; 
+float Ki = 0.014;
+float Kd = 0.06;
 const float dt = 0.5; // PID timestep in seconds
 float integral = 0;
 float lastError = 0;
