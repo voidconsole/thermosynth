@@ -1,180 +1,232 @@
 #include "max6675.h" // from adafruit
 #include <ESP8266WiFi.h>
 
-
-const char* ssid     = "Interstellar Gateway";
-const char* password = "loremipsum";
+const char *ssid = "Interstellar Gateway";
+const char *password = "loremipsum";
 
 WiFiServer server(86); // boltzman constant in eV
 String header;
 
-
-const int HEATER_PIN = 2; // GPIO 2 (SSR)
-
+const int heater = 2; // SSR
 
 bool heaterOn = false;
+bool masterPower = false; // hard cutoff for the heater
 float current = 0.0;
 unsigned long lastSample = 0;
 
-
-const float MAX_TEMP_LIMIT = 300.0;
-const float MIN_TEMP_LIMIT = 20.0;
-
+const float maxlimit = 400.0;
+const float minlimit = 20.0;
 
 unsigned long currentTime = 0;
-unsigned long previousTime = 0; 
+unsigned long previousTime = 0;
 const long timeoutTime = 2000;
-
 
 const int thermoDO = 12;
 const int thermoCS = 15;
 const int thermoCLK = 14;
 MAX6675 thermocouple(thermoCLK, thermoCS, thermoDO);
 
-
 float target = 0;
 float output = 0;
-float Kp = 0.2; 
+float Kp = 0.2;
 float Ki = 0.014;
 float Kd = 0.06;
 const float dt = 0.5; // PID timestep in seconds
 float integral = 0;
 float lastError = 0;
-float computePID(float error){
+
+// for progressbar
+float p = 0;
+float i = 0;
+float d = 0;
+
+float computePID(float error)
+{
 	integral += error * dt;
-	float derivative = (error - lastError)/dt;
+	float derivative = (error - lastError) / dt;
 	float P = error * Kp;
 	float I = integral * Ki;
 	float D = derivative * Kd;
 	lastError = error;
+
+	p = P;
+	i = I;
+	d = D;
+
 	return constrain(P + I + D, 0, 100); // limit to 0-100 % of output
 }
-
 
 const unsigned long window = 2000; // 2s for sliding window for SSR [time proportions]
 unsigned long lastWindow = 0;
 
+void setup()
+{
+	Serial.begin(9600);
 
-void setup() {
-  Serial.begin(9600);
-  
-  pinMode(HEATER_PIN, OUTPUT);
-  digitalWrite(HEATER_PIN, LOW);
+	pinMode(heater, OUTPUT);
+	digitalWrite(heater, LOW);
 
+	delay(500); // stabilize MAX
 
-  delay(500); // stabilize MAX
-
-  Serial.print("Connecting to ");
-  Serial.println(ssid);
-  WiFi.hostname("Thermosynth");
-  WiFi.begin(ssid, password);
-  while (WiFi.status() != WL_CONNECTED) {
-    delay(500);
-    Serial.print(".");
-  }
-  
-  Serial.println("\nWiFi connected.");
-  Serial.print("IP address: ");
-  Serial.println(WiFi.localIP());
-  server.begin();
-  lastWindow = millis();
-}
-
-void loop() {
-  // WARNING: do NOT use ANY delay() in loop()
------------------------------------------------------------------------------------------------------------------------------
-  if (millis() - lastSample >= 500) {
-    lastSample = millis();
-    current = thermocouple.readCelsius();
-    if (isnan(current) || current >= MAX_TEMP_LIMIT) {
-      heaterOn = false;
-      output = 0;
-      integral = 0;
-      lastError = 0;
-      digitalWrite(HEATER_PIN, LOW); // deadman
-      Serial.println("SAFETY CUTOFF: Sensor Fault or Over-temperature!");
-      return;
-    }
-	float error = target - current;
-	if(error > 40){
-		output = 100;
-		integral = 0;
-		lastError = error;
-	} else if(error < -40){
-		output = 0;
-		integral = 0;
-		lastError = error;
-	}else{
-		output = computePID(error);
+	Serial.print("Connecting to ");
+	Serial.println(ssid);
+	WiFi.hostname("Thermosynth");
+	WiFi.begin(ssid, password);
+	while (WiFi.status() != WL_CONNECTED)
+	{
+		delay(500);
+		Serial.print(".");
 	}
-  }
---------------------------------------------------------------------------------------------------------------------------------------------------
-unsigned long elapsed = millis() - lastWindow;
-if (elapsed >= window){
+
+	Serial.println("\nWiFi connected.");
+	Serial.print("IP address: ");
+	Serial.println(WiFi.localIP());
+	server.begin();
 	lastWindow = millis();
-	elapsed = 0;
 }
 
-if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a window
-		digitalWrite(HEATER_PIN, HIGH);
+void loop()
+{
+	// WARNING: do NOT use ANY delay() in loop()
+	//-----------------------------------------------------------------------------------------------------------------------------
+	if (millis() - lastSample >= 500)
+	{
+		lastSample = millis();
+		current = thermocouple.readCelsius();
+		if (isnan(current) || current >= maxlimit)
+		{
+			heaterOn = false;
+			masterPower = false; // safety trigger cuts master power
+			output = 0;
+			integral = 0;
+			lastError = 0;
+			digitalWrite(heater, LOW); // deadman
+			Serial.println("SAFETY CUTOFF: Sensor Fault or Over-temperature!");
+			return;
+		}
+		float error = target - current;
+		if (error > 40)
+		{
+			output = 100;
+			integral = 0;
+			lastError = error;
+			p = 100;
+			i = 0;
+			d = 0;
+		}
+		else if (error < -40)
+		{
+			output = 0;
+			integral = 0;
+			lastError = error;
+			p = 0;
+			i = 0;
+			d = 0;
+		}
+		else
+		{
+			output = computePID(error);
+		}
+	}
+	//--------------------------------------------------------------------------------------------------------------------------------------------------
+	unsigned long elapsed = millis() - lastWindow;
+	if (elapsed >= window)
+	{
+		lastWindow = millis();
+		elapsed = 0;
+	}
+
+	if ((elapsed * 100.0f / window <= output) && masterPower)
+	{ // master power subjugates heater control
+		digitalWrite(heater, HIGH);
 		heaterOn = true;
-}else{
-		digitalWrite(HEATER_PIN, LOW);
+	}
+	else
+	{
+		digitalWrite(heater, LOW);
 		heaterOn = false;
-}
-------------------------------------------------------------------------------------------------------------------------------------------------------
-  WiFiClient client = server.available();   
+	}
+	//------------------------------------------------------------------------------------------------------------------------------------------------------
+	WiFiClient client = server.available();
 
-  if (client) {                             
-    String currentLine = "";                
-    currentTime = millis();
-    previousTime = currentTime;
-    
-    while (client.connected() && currentTime - previousTime <= timeoutTime) {
-      currentTime = millis();         
-      if (client.available()) {             
-        char c = client.read();             
-        header += c;
-        if (c == '\n') {                    
-          if (currentLine.length() == 0) {
-            
+	if (client)
+	{
+		String currentLine = "";
+		currentTime = millis();
+		previousTime = currentTime;
 
-            if (header.indexOf("GET /status") >= 0) {
-              client.println("HTTP/1.1 200 OK");
-              client.println("Content-type: application/json");
-              client.println("Connection: close\n");
-              
-              client.print("{\"temp\":"); client.print(current, 1);
-              client.print(",\"target\":"); client.print(target, 1);
-              client.print(",\"heater\":"); client.print(heaterOn ? "true" : "false");
-              client.print(",\"output\":"); client.print(output, 1);
-              client.print(",\"kp\":"); client.print(Kp, 2);
-              client.print(",\"ki\":"); client.print(Ki, 2);
-              client.print(",\"kd\":"); client.print(Kd, 2);
-              client.print(",\"uptime\":"); client.print(millis() / 1000);
-              client.print(",\"rssi\":"); client.print(WiFi.RSSI());
-              client.print("}");
-              break; 
-            }
-            
-          // API 
-            if (header.indexOf("GET /set_target?t=") >= 0) {
-              int start = header.indexOf("t=") + 2;
-              int end = header.indexOf(" ", start);
-              float rawTarget = header.substring(start, end).toFloat();
-              target = constrain(rawTarget, MIN_TEMP_LIMIT, MAX_TEMP_LIMIT);
-              client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
-              break;
-            }
+		while (client.connected() && currentTime - previousTime <= timeoutTime)
+		{
+			currentTime = millis();
+			if (client.available())
+			{
+				char c = client.read();
+				header += c;
+				if (c == '\n')
+				{
+					if (currentLine.length() == 0)
+					{
 
+						if (header.indexOf("GET /status") >= 0)
+						{
+							client.println("HTTP/1.1 200 OK");
+							client.println("Content-type: application/json");
+							client.println("Connection: close\n");
 
-            // main dashboard
+							client.print("{\"temp\":");
+							client.print(current, 1);
+							client.print(",\"target\":");
+							client.print(target, 1);
+							client.print(",\"heater\":");
+							client.print(heaterOn ? "true" : "false");
+							client.print(",\"masterPower\":");
+							client.print(masterPower ? "true" : "false");
+							client.print(",\"output\":");
+							client.print(output, 1);
+							client.print(",\"p\":");
+							client.print(p, 2);
+							client.print(",\"i\":");
+							client.print(i, 2);
+							client.print(",\"d\":");
+							client.print(d, 2);
+							client.print(",\"kp\":");
+							client.print(Kp, 2);
+							client.print(",\"ki\":");
+							client.print(Ki, 2);
+							client.print(",\"kd\":");
+							client.print(Kd, 2);
+							client.print(",\"uptime\":");
+							client.print(millis() / 1000);
+							client.print(",\"rssi\":");
+							client.print(WiFi.RSSI());
+							client.print("}");
+							break;
+						}
 
-            client.println("HTTP/1.1 200 OK");
-            client.println("Content-type:text/html");
-            client.println("Connection: close\n");
-            
-            client.print(R"rawliteral(
+						// API
+						if (header.indexOf("GET /set_target?t=") >= 0)
+						{
+							int start = header.indexOf("t=") + 2;
+							int end = header.indexOf(" ", start);
+							float rawTarget = header.substring(start, end).toFloat();
+							target = constrain(rawTarget, minlimit, maxlimit);
+							client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
+							break;
+						}
+
+						if (header.indexOf("GET /power/toggle") >= 0)
+						{
+							masterPower = !masterPower;
+							client.println("HTTP/1.1 200 OK\nContent-type: text/plain\nConnection: close\n\nOK");
+							break;
+						}
+
+						// main dashboard
+						client.println("HTTP/1.1 200 OK");
+						client.println("Content-type:text/html");
+						client.println("Connection: close\n");
+
+						client.print(R"rawliteral(
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -236,11 +288,9 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       margin-bottom: 12px;
     }
 
-
     .span-3 { grid-column: span 3; }
     .span-2 { grid-column: span 2; }
     .span-6 { grid-column: span 6; }
-
 
     .temp-value {
       font-size: 3.5rem;
@@ -252,12 +302,24 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       margin-bottom: 4px;
     }
     
+    .temp-sub {
+      font-size: 0.8rem;
+      color: var(--text-muted);
+      margin-top: 4px;
+      font-weight: 500;
+    }
+
+    .target-wrapper {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      margin-top: auto;
+    }
 
     .target-controls {
       display: flex;
       align-items: center;
       gap: 12px;
-      margin-top: auto;
     }
     
     .btn {
@@ -277,6 +339,17 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
     .btn:hover { background: rgba(255,255,255,0.1); }
     .btn:active { transform: scale(0.95); }
     
+    .fire-btn {
+      width: 100%;
+      height: 40px;
+      background: var(--accent);
+      color: white;
+      font-size: 1rem;
+      font-weight: 600;
+      border: none;
+    }
+    .fire-btn:hover { background: #1d4ed8; }
+
     .target-input {
       background: transparent;
       border: none;
@@ -289,24 +362,40 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       outline: none;
     }
 
+    .power-status-wrapper {
+      display: flex; 
+      align-items: center; 
+      justify-content: space-between; 
+      margin-top: auto;
+    }
 
     .heater-status {
       font-size: 2rem;
       font-weight: 700;
-      margin-top: auto;
       transition: color 0.3s;
-      cursor: pointer;
       user-select: none;
     }
     .status-on { color: #10b981; }
     .status-off { color: #ef4444; }
 
+    .power-btn {
+      width: auto;
+      padding: 0 20px;
+      font-size: 0.9rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+    
+    .power-btn-shutdown { background: #ef4444; color: white; border-color: #ef4444; }
+    .power-btn-shutdown:hover { background: #dc2626; }
 
     .pid-val {
       font-size: 2rem;
       font-weight: 600;
       margin-bottom: 12px;
     }
+    
     .progress-bg {
       width: 100%;
       height: 8px;
@@ -314,14 +403,22 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       border-radius: 4px;
       overflow: hidden;
       margin-top: auto;
+      display: flex; /* Flexbox for stacking bar components */
     }
+    
     .progress-fill {
       height: 100%;
-      background: var(--text-main);
       width: 0%;
       transition: width 0.3s ease;
     }
 
+    /* PID Component Colors */
+    .color-p { color: #a7f3d0 !important; }
+    .color-i { color: #bfdbfe !important; }
+    .color-d { color: #fed7aa !important; }
+    .bg-p { background-color: #a7f3d0; }
+    .bg-i { background-color: #bfdbfe; }
+    .bg-d { background-color: #fed7aa; }
 
     .k-val {
       font-size: 1.5rem;
@@ -329,16 +426,13 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       margin-top: auto;
     }
 
-
     .graph-scroll-wrapper {
       width: 100%;
       overflow-x: auto;
-      scrollbar-width: none; /* Firefox */
-      -ms-overflow-style: none; /* IE and Edge */
+      scrollbar-width: none; 
+      -ms-overflow-style: none; 
     }
-    .graph-scroll-wrapper::-webkit-scrollbar {
-      display: none; /* Chrome, Safari, Opera */
-    }
+    .graph-scroll-wrapper::-webkit-scrollbar { display: none; }
     .graph-container {
       height: 240px;
       min-width: 700px;
@@ -367,52 +461,58 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
 
   <div class="container">
     
-
     <div class="bento span-3">
       <div class="label">Current Temperature</div>
       <div class="temp-value" id="dom-temp">--.-°C</div>
+      <div class="temp-sub" id="dom-temp-sub">-- K | -- °F</div>
     </div>
-
 
     <div class="bento span-3">
       <div class="label">Target Temperature</div>
-      <div class="target-controls">
-        <button class="btn" onclick="App.adjTarget(-1)">-</button>
-        <input type="number" id="dom-target" class="target-input" value="220" onchange="App.setTarget(this.value)">
-        <button class="btn" onclick="App.adjTarget(1)">+</button>
-        <span style="font-size: 1.2rem; font-weight:600; color:var(--text-muted)">°C</span>
+      <div class="target-wrapper">
+        <div class="target-controls">
+          <button class="btn" onclick="App.adjTarget(-1)">-</button>
+          <!-- Auto submit removed -->
+          <input type="number" id="dom-target" class="target-input" value="220">
+          <button class="btn" onclick="App.adjTarget(1)">+</button>
+          <span style="font-size: 1.2rem; font-weight:600; color:var(--text-muted)">°C</span>
+        </div>
+        <button class="btn fire-btn" onclick="App.fireTarget()">Fire</button>
       </div>
     </div>
 
-
     <div class="bento span-3">
-      <div class="label">Heater Status</div>
-      <div class="heater-status status-off" id="dom-heater" onclick="App.toggleHeater()">OFF</div>
+      <div class="label">System Power & Heater</div>
+      <div class="power-status-wrapper">
+        <!-- Text is no longer clickable -->
+        <div class="heater-status status-off" id="dom-heater">OFF</div>
+        <button class="btn power-btn" id="dom-power-btn" onclick="App.togglePower()">Power</button>
+      </div>
     </div>
-
 
     <div class="bento span-3">
       <div class="label">PID Output</div>
       <div class="pid-val"><span id="dom-output">--.-</span>%</div>
       <div class="progress-bg">
-        <div class="progress-fill" id="dom-pid-bar"></div>
+        <div class="progress-fill bg-p" id="dom-p-bar"></div>
+        <div class="progress-fill bg-i" id="dom-i-bar"></div>
+        <div class="progress-fill bg-d" id="dom-d-bar"></div>
       </div>
     </div>
 
     <div class="bento span-2">
       <div class="label">Kp</div>
-      <div class="k-val" id="dom-kp">-</div>
+      <div class="k-val color-p" id="dom-kp">-</div>
     </div>
     <div class="bento span-2">
       <div class="label">Ki</div>
-      <div class="k-val" id="dom-ki">-</div>
+      <div class="k-val color-i" id="dom-ki">-</div>
     </div>
     <div class="bento span-2">
       <div class="label">Kd</div>
-      <div class="k-val" id="dom-kd">-</div>
+      <div class="k-val color-d" id="dom-kd">-</div>
     </div>
 
-    <!-- Graph -->
     <div class="bento span-6">
       <div class="label">Temperature History (5 Min)</div>
       <div class="graph-scroll-wrapper">
@@ -435,17 +535,21 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
 
     const State = {
       heaterOn: false,
-      target: 220,
+      masterPower: false,
+      targetLoaded: false, // track so we only set the input on first boot
       startTime: Date.now()
     };
 
-
     const DOM = {
       temp: document.getElementById('dom-temp'),
+      tempSub: document.getElementById('dom-temp-sub'),
       target: document.getElementById('dom-target'),
       heater: document.getElementById('dom-heater'),
+      powerBtn: document.getElementById('dom-power-btn'),
       output: document.getElementById('dom-output'),
-      pidBar: document.getElementById('dom-pid-bar'),
+      pBar: document.getElementById('dom-p-bar'),
+      iBar: document.getElementById('dom-i-bar'),
+      dBar: document.getElementById('dom-d-bar'),
       kp: document.getElementById('dom-kp'),
       ki: document.getElementById('dom-ki'),
       kd: document.getElementById('dom-kd'),
@@ -454,10 +558,9 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       uptime: document.getElementById('dom-uptime')
     };
 
-
     const Graph = {
       instance: null,
-      maxPoints: 300, // 5 mins at 1 point/sec
+      maxPoints: 300, 
       lastGraphTime: 0,
       
       init() {
@@ -498,7 +601,6 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
 
       update(temp) {
         const now = Date.now();
-        // Restrict graph data insertion to once per second (1 Hz)
         if (now - this.lastGraphTime < 1000) return;
         this.lastGraphTime = now;
 
@@ -518,7 +620,6 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       }
     };
 
-
     const App = {
       init() {
         Graph.init();
@@ -537,14 +638,37 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
       },
 
       render(data) {
-        if (document.activeElement !== DOM.target) {
+        if (!State.targetLoaded) {
           DOM.target.value = data.target;
-          State.target = data.target;
+          State.targetLoaded = true;
         }
 
         DOM.temp.innerText = data.temp.toFixed(1) + '°C';
+        
+        // Add K and F conversions
+        const tempK = (data.temp + 273.15).toFixed(1);
+        const tempF = ((data.temp * 9/5) + 32).toFixed(1);
+        DOM.tempSub.innerText = `${tempK} K | ${tempF} °F`;
+
         DOM.output.innerText = data.output.toFixed(1);
-        DOM.pidBar.style.width = data.output + '%';
+        
+        // Render PID split progress bar (normalizing for negative/positive relative scale)
+        let pW = Math.max(0, data.p);
+        let iW = Math.max(0, data.i);
+        let dW = Math.max(0, data.d);
+        let total = pW + iW + dW;
+        
+        // Calculate true widths scaled to output%
+        if(total > 0 && data.output > 0) {
+            let scale = data.output / total;
+            pW *= scale; iW *= scale; dW *= scale;
+        } else {
+            pW = iW = dW = 0;
+        }
+        
+        DOM.pBar.style.width = pW + '%';
+        DOM.iBar.style.width = iW + '%';
+        DOM.dBar.style.width = dW + '%';
         
         DOM.kp.innerText = data.kp;
         DOM.ki.innerText = data.ki;
@@ -553,6 +677,7 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
         DOM.rssi.innerText = data.rssi + ' dBm';
         DOM.uptime.innerText = this.formatTime(data.uptime);
 
+        // Update Heater (PID toggle status)
         State.heaterOn = data.heater;
         if(State.heaterOn) {
           DOM.heater.innerText = 'ON';
@@ -562,24 +687,35 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
           DOM.heater.className = 'heater-status status-off';
         }
 
+        // Update Master Power Button
+        State.masterPower = data.masterPower;
+        if(State.masterPower) {
+          DOM.powerBtn.innerText = 'Shutdown';
+          DOM.powerBtn.className = 'btn power-btn power-btn-shutdown';
+        } else {
+          DOM.powerBtn.innerText = 'Power';
+          DOM.powerBtn.className = 'btn power-btn';
+        }
+
         Graph.update(data.temp);
       },
 
-      async setTarget(val) {
-        State.target = parseFloat(val);
-        await fetch(`/set_target?t=${State.target}`);
+      async fireTarget() {
+        const val = parseFloat(DOM.target.value);
+        if(!isNaN(val)) {
+            await fetch(`/set_target?t=${val}`);
+        }
       },
 
       adjTarget(delta) {
         let current = parseFloat(DOM.target.value) || 0;
         current += delta;
         DOM.target.value = current;
-        this.setTarget(current);
+        // Does not automatically send fetch anymore until "Fire" is pressed
       },
 
-      async toggleHeater() {
-        const nextState = !State.heaterOn;
-        await fetch(nextState ? '/heater/on' : '/heater/off');
+      async togglePower() {
+        await fetch('/power/toggle');
       },
 
       formatTime(sec) {
@@ -595,19 +731,23 @@ if(elapsed*100.0f/window <= output){ // PWM essentially but over the period of a
 </body>
 </html>
 )rawliteral");
-            
-            client.println();
-            break;
-          } else { 
-            currentLine = "";
-          }
-        } else if (c != '\r') {  
-          currentLine += c;      
-        }
-      }
-    }
-    header = "";
-    client.stop();
---------------------------------------------------------------------------------------------------------------------------------------
-  }
+
+						client.println();
+						break;
+					}
+					else
+					{
+						currentLine = "";
+					}
+				}
+				else if (c != '\r')
+				{
+					currentLine += c;
+				}
+			}
+		}
+		header = "";
+		client.stop();
+		//--------------------------------------------------------------------------------------------------------------------------------------
+	}
 }
