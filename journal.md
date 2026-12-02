@@ -1,6 +1,23 @@
+## [#174 — dynamic proportional gain and thermal synthesizer function](https://github.com/voidconsole/dimensionless/issues/174)
+
+so i thought of making the p gain dynamic because in #162 i found that it seemed too high at lower values and too low for the higher values. a linear function ought to do it.
+for starters i picked initial value of kp = 1 for t = 100 and kp = 3 for t= 400, and by linear interpolation as kp = 1+  2(t-100)/(400-100) =1 + (t-100)/150  so kp=  (50 + t)/150.
+i'll have to fine tine the numbers once i get back home to thermosynth, but this ought to do it.
+
+also i decided to finally pursue my idea of a user defined function of time which returns the temperature and the page takes that as the setpoint, which i talked about at the end of #105. i had initially decided to have a large time step, like about 5-10 minutes depending on what i see from my tests, but then i decided i'll let it be user adefined on the website, along with the start time and end time, because why not. i thought of setting the time units in minutes to have a reasonable stepsize, and limited it on the bottom end so it does not push the api calls and hurt performance. api calls because i decided to run it on the web itself using js setintervals to avoid overhead on the controller. the downside was that if the website goes offline the setpoint stops updating. i thought that was a reasonable tradeoff. i allowed for + - * ^ / along with sin, cos ln and exp() as allowed functions, and implicit multiplication. parser was straightforward for i just used regex to replace and clean with corresponding js functions unlike in tars math handler where regex is too expensive and types like lattices and quaternions. the regex cleaned to make a js function, and a few helper functions to timekeep and input current time into it and compute values. [ honestly, this would have been so much more elegant had i used tars to write this. perhaps i'll rewrite it in tars just for the sake of it once i made stable version :P or as another excuse its a good way to stress test tars on hardware with nonlinear dynamics. ]
+i also limited the function to be defined only if they are within the allowed range of 40,400 C and if beyond that then it saturates. 
+and a little nice touch to display setpoints in the graph as well, subtly to not draw too much attention. 
+
+and with that i can now finally call it thermosynth because it works as a thermal synthesizer, for you can now play temperature XD.
+
+---
+_Tue, Dec 1, 07:39 PM_
+
+
+
 ## [#162 — thermosynth non-linear pid tuning](https://github.com/voidconsole/dimensionless/issues/162)
 
-**Created:** October 26, 2026  
+ October 26, 2026  
 **Comments:** 2
 
 so i finally got the time to tune the pid for thermosynth.  
@@ -87,8 +104,7 @@ _Mon, Oct 26, 04:41 AM_
 
 ## [#151 — handling non linearity of thermal system and skewing PID output](https://github.com/voidconsole/dimensionless/issues/151)
 
-**Created:** September 10, 2026  
-**Comments:** 0
+ September 10, 2026  
 
 in thermosynth to tune the pid i started with P and a value of 2.2 seems good, for when it activates, initially output is 100 so a P value of 2 makes up without much jump., i also had constrain integral from windup.
 
@@ -142,8 +158,7 @@ _Thu, Sep 10, 06:09 PM_
 
 ## [#148 — thermal analysis of the thermosynth](https://github.com/voidconsole/dimensionless/issues/148)
 
-**Created:** September 8, 2026  
-**Comments:** 0
+ September 8, 2026  
 
 tuning the pid i thought of understanding the thermal m(Xiel of the heater and here are a few experiments
 
@@ -227,8 +242,7 @@ _Tue, Sep 8, 02:04 PM_
 
 ## [#147 — made the casing of thermosynth](https://github.com/voidconsole/dimensionless/issues/147)
 
-**Created:** September 8, 2026  
-**Comments:** 0
+ September 8, 2026  
 
 for thermosynth in #105
 
@@ -251,8 +265,7 @@ _Tue, Sep 8, 12:35 PM_
 
 ## [#139 — accidentally looked into triacs](https://github.com/voidconsole/dimensionless/issues/139)
 
-**Created:** August 25, 2026  
-**Comments:** 0
+ August 25, 2026  
 
 i had cut the power cord of the heater in #thermosynth to extend it, and there was a mistake in soldering, and the machine didnt turn on when i powered it on in its webpage.  
 the ssr 40da fotex which has an led did light up upon esp commands. this was cause the soldering had a open loop. i wasnt aware and thought the ssr might be damaged cause of the spark that happened initially, though it seemed pretty robust. so i realized the flaw was in the solder via the multimeter, but i wanted to see the change in resistance of the relay as the control loop was closed. strangely enough, it when went from 50Mohms to 0.5k Ohms and not a few milli ohms as i had expected, to form a closed circuit. which is when i looked it up and realized they only close when they have an trigger voltage AC across it, and the multimeter's dc does not trigger it. it works by detecting an ac and then triggering the triac to be on, which then closes the circuit.
@@ -263,7 +276,7 @@ _Tue, Aug 25, 06:33 PM_
 
 ## [#107 — Resemblance of logarithmic growth in measured temperature](https://github.com/voidconsole/dimensionless/issues/107)
 
-**Created:** July 31, 2026  
+ July 31, 2026  
 **Comments:** 1
 
 I was testing my thermocouple for thermosynth and it was reassuring to see a logarithmic-ish growth of temperature with sensor noise, when on human skin contact, which matchs with Newton's laws of heating.
@@ -276,7 +289,7 @@ I'll verify this properly once I have it set up and fixed to a hotplate, and per
 
 ## [#105 — Turned a naive hotplate into a wifi-controlled PID temperature bed](https://github.com/voidconsole/dimensionless/issues/105)
 
-**Created:** July 31, 2026  
+ July 31, 2026  
 **Comments:** 1
 
 > [!NOTE]  
